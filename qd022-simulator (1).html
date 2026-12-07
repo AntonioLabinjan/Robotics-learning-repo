@@ -175,7 +175,7 @@ new ResizeObserver(()=>{const w=view.clientWidth,h=view.clientHeight;ren.setSize
 build();placeBlock();ui();
 
 // teach-and-repeat memory: 6 modes of 20 poses, like the kit's app
-let mem=[[],[],[],[],[],[]];try{mem=JSON.parse(localStorage.qd022)||mem}catch(e){}
+let mem=[[],[],[],[],[],[]];try{const m=JSON.parse(localStorage.qd022);if(Array.isArray(m)&&m.length===6&&m.every(Array.isArray))mem=m}catch(e){}
 for(let i=0;i<6;i++)$('mode').add(new Option('Mode '+(i+1),i));
 const list=()=>mem[$('mode').value],say=t=>$('msg').textContent=t;
 function showMem(){$('mem').textContent=list().length+'/20 saved\n'+list().map((p,i)=>`${i+1}: ${Object.keys(S).map(k=>cmd(k,p[k])).join(' ')}`).join('\n');try{localStorage.qd022=JSON.stringify(mem)}catch(e){}}
