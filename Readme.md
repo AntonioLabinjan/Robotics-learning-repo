@@ -1,4 +1,4 @@
-# **Perceptryx Robotics — Experimental Roadmap**
+# **Robotics — Experimental Roadmap**
 
 ## **1. Servo Testing**
 
