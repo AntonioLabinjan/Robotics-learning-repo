@@ -14,7 +14,7 @@ button{cursor:pointer}button:hover{border-color:#69d2e7}input[type=range]{width:
 </style></head><body>
 <div id="v"><div id="cam" class="r"></div></div>
 <aside>
-<h1>ACEBOTT QD022</h1><small>Approximate reconstruction. Dimensions and limits are estimates.</small>
+<h1>ACEBOTT QD022</h1><small>Approximate reconstruction. Each joint can use the servo's full 0–180° span, but it stops where the arm would hit the floor, the base, or fold into itself. Limits are estimates.</small>
 <h2>Practice: pick and place</h2><div class="r"><button id="game">Start / restart</button><label><input type="checkbox" id="eye" checked> Claw camera</label></div><pre id="score">Carry the orange block to the green pad.</pre>
 <h2>Joysticks</h2><div class="r" style="justify-content:space-around"><div class="stick" id="sl"><i></i></div><div class="stick" id="sr"><i></i></div></div>
 <small>Left (or WASD): base, shoulder. Right (or arrows): claw, elbow. Space saves, Enter plays. A USB gamepad also works.</small>
@@ -22,7 +22,7 @@ button{cursor:pointer}button:hover{border-color:#69d2e7}input[type=range]{width:
 <label>Speed <span id="spv">60</span>°/s<input type="range" id="speed" min="15" max="180" value="60"></label>
 <h2>Real arm</h2><pre id="servo"></pre><details><summary>Calibration (trim °, reverse)</summary><div id="cal"></div></details>
 <div class="r"><button id="ino">Download sequence sketch</button><button id="bridge">Download USB bridge sketch</button><button id="usb">Connect arm over USB</button></div><small id="msg">Check each joint's direction slowly on the real arm before running a sequence.</small>
-<h2>Joints</h2><div id="joints"></div>
+<h2>Joints</h2><small id="blk" style="color:#ffb454"></small><div id="joints"></div>
 <label><input type="checkbox" id="level" checked> Wrist stays level (4-servo kit)</label>
 <h2>Motions</h2><div class="r" id="moves"></div>
 <h2>Claw position (mm)</h2><pre id="out"></pre>
@@ -36,7 +36,7 @@ button{cursor:pointer}button:hover{border-color:#69d2e7}input[type=range]{width:
 <script>
 const T=THREE,$=i=>document.getElementById(i),R=Math.PI/180;
 const D={H:70,L1:80,L2:80,G:45,drop:18,off:12};
-const J={base:['Base',-90,90,0],shoulder:['Shoulder',30,140,90],elbow:['Elbow (forearm pitch)',-60,40,0],wrist:['Wrist (virtual)',-60,60,0],grip:['Gripper opening %',0,100,50]};
+const J={base:['Base',-90,90,0],shoulder:['Shoulder',0,180,90],elbow:['Elbow (forearm pitch)',-90,90,0],wrist:['Wrist (virtual)',-90,90,0],grip:['Gripper opening %',0,100,50]};
 const q={};for(const k in J)q[k]=J[k][3];
 
 const view=$('v'),ren=new T.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFSoftShadowMap;view.appendChild(ren.domElement);
@@ -105,8 +105,21 @@ function pose(){
  link(P.lv1,off-8,H+18,s,L1);link(P.lv2,x1-8,y1+18,e,L2);P.tri.position.x=x1;P.tri.position.y=y1;P.lv2.visible=level;
 }
 // keep upper arm and forearm 35..150 degrees apart
-function set(k,v){q[k]=Math.min(J[k][2],Math.max(J[k][1],v));const d=q.shoulder-q.elbow,c=Math.min(150,Math.max(35,d));
- if(c!==d){if(k==='elbow')q.elbow=q.shoulder-c;else q.shoulder=q.elbow+c}pose();ui()}
+let bt;const blk=t=>{$('blk').textContent=t;clearTimeout(bt);bt=setTimeout(()=>$('blk').textContent='',2500)};
+// true if a pose is within joint ranges and nothing touches the floor, the base electronics or the other link
+function legal(p,lvl=$('level').checked){
+ for(const k of['base','shoulder','elbow'])if(p[k]<J[k][1]-1e-6||p[k]>J[k][2]+1e-6)return false;
+ if(!lvl&&(p.wrist<J.wrist[1]||p.wrist>J.wrist[2]))return false;
+ const d=p.shoulder-p.elbow;if(d<30||d>160)return false;
+ const{H,L1,L2,drop,off}=D,s=p.shoulder*R,e=p.elbow*R,w=(lvl?0:p.wrist)*R,c=Math.cos(p.base*R),n=Math.sin(p.base*R);
+ const hit=(r,z,m)=>{if(z<m)return true;const x=r*c,y=r*n;return x>-105&&x<45&&Math.abs(y)<60&&z<45};
+ const ex=off+L1*Math.cos(s),ez=H+L1*Math.sin(s),wx=ex+L2*Math.cos(e),wz=ez+L2*Math.sin(e);
+ for(let i=1;i<=8;i++){const t=i/8;if(hit(off+(ex-off)*t,H+(ez-H)*t,8)||hit(ex+(wx-ex)*t,ez+(wz-ez)*t,8))return false}
+ for(const x of[15,30,45,53])if(hit(wx+x*Math.cos(w)+(drop+3)*Math.sin(w),wz+x*Math.sin(w)-(drop+3)*Math.cos(w),2))return false;
+ return true}
+function set(k,v){v=Math.min(J[k][2],Math.max(J[k][1],v));const t={...q};t[k]=v;
+ if(!legal(t)){let a=q[k];const dir=Math.sign(v-a);while(Math.abs(v-a)>.05){const m=a+dir*Math.min(.5,Math.abs(v-a));t[k]=m;if(!legal(t))break;a=m}v=a;blk('Joint stopped: floor, base or link contact')}
+ q[k]=v;pose();ui()}
 
 for(const k in J){const[n,a,b,h]=J[k],el=document.createElement('div');
  el.innerHTML=`<div class="r"><b>${n}</b><button title="Fine step down">−</button><input type="number" step="0.5"><button title="Fine step up">+</button><button title="Reset joint">⟲</button></div><input type="range" min="${a}" max="${b}" step="0.5" aria-label="${n}"><small>${a} to ${b}</small>`;
@@ -127,14 +140,16 @@ const moves={
  Reach:()=>run({base:0,shoulder:45,elbow:0,grip:60}),
  Grab:()=>{resetBlock();run({...up,grip:90},{...G0},{grip:41},up,{base:0,shoulder:90,elbow:0})},
  Release:()=>run(up,G0,{grip:90},up),
- 'Random pose':()=>{const p=Object.fromEntries(Object.keys(J).filter(k=>k!=='wrist'||!$('level').checked).map(k=>[k,rnd(k)]));p.elbow=p.shoulder-Math.min(150,Math.max(35,p.shoulder-p.elbow));run(p)},
+ 'Random pose':()=>{const ks=Object.keys(J).filter(k=>k!=='wrist'||!$('level').checked);let p,n=0,good;
+  do{p=Object.fromEntries(ks.map(k=>[k,rnd(k)]));good=[...Array(11)].every((_,i)=>legal(Object.fromEntries(Object.keys(q).map(k=>[k,k in p?q[k]+(p[k]-q[k])*i/10:q[k]]))))}while(!good&&++n<300);
+  if(good)run(p)},
  'Reset all':()=>{$('level').checked=true;resetBlock();run(home)}};
 for(const n in moves){const b=document.createElement('button');b.textContent=n;b.onclick=moves[n];$('moves').appendChild(b)}
 function step(t){
  if(!cur&&queue.length){const to=queue.shift(),from={...q};cur={to,from,t,dur:Math.max(350,...Object.keys(to).map(k=>Math.abs(to[k]-from[k])*1500/+$('speed').value))}}
- if(!cur)return;const u=Math.min(1,(t-cur.t)/cur.dur),w=u*u*(3-2*u);
+ if(!cur)return;const last_={...q},u=Math.min(1,(t-cur.t)/cur.dur),w=u*u*(3-2*u);
  for(const k in cur.to)q[k]=cur.from[k]+(cur.to[k]-cur.from[k])*w;
- pose();ui();if(u===1)cur=null}
+ if(!legal(q)){Object.assign(q,last_);stop();blk('Motion stopped: the arm would hit the floor, base or itself')}else if(u===1)cur=null;pose();ui()}
 
 // workpiece on a pad, placed where the grab pose reaches
 const block=box(20,20,20,M.block,scene),pad=box(34,1,34,M.pcb,scene);let held=false,home0=new T.Vector3(),vy=0;
@@ -155,7 +170,7 @@ function physics(){
 // workspace and IK share the same planar model as the scene graph (level claw)
 let pts;
 function cloud(){const{H,L1,L2,G,drop,off}=D,a=[];
- for(let b=-90;b<=90;b+=9)for(let s=30;s<=140;s+=7)for(let e=-60;e<=40;e+=7){const d=s-e;if(d<35||d>150)continue;
+ for(let b=-90;b<=90;b+=9)for(let s=0;s<=180;s+=6)for(let e=-90;e<=90;e+=6){if(!legal({base:b,shoulder:s,elbow:e,wrist:0},true))continue;
   const r=off+L1*Math.cos(s*R)+L2*Math.cos(e*R)+G;a.push(r*Math.cos(b*R),H+L1*Math.sin(s*R)+L2*Math.sin(e*R)-drop,-r*Math.sin(b*R))}
  if(pts){scene.remove(pts);pts.geometry.dispose();pts.material.dispose()}
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(a,3));pts=new T.Points(g,new T.PointsMaterial({color:0x69d2e7,size:2,transparent:true,opacity:.35}));pts.visible=$('ws').checked;scene.add(pts)}
@@ -168,9 +183,9 @@ function score(){if(!started)return;const t=(performance.now()-started)/1000;let
  $('score').textContent=m+(best?`\nBest ${best.toFixed(1)} s`:'')}
 const eye=new T.PerspectiveCamera(60,4/3,2,1500),at=new T.Vector3();
 $('go').onclick=()=>{const{H,L1,L2,G,drop,off}=D,x=+$('tx').value,y=+$('ty').value,z=+$('tz').value;mark.position.set(x,z,-y);mark.visible=true;
- const b=Math.atan2(y,x)/R,r=Math.hypot(x,y)-G-off,h=z+drop-H,c=(r*r+h*h-L1*L1-L2*L2)/(2*L1*L2);let ok=Math.abs(c)<=1&&Math.abs(b)<=90,s,e;
- if(ok){const rel=-Math.acos(c);s=(Math.atan2(h,r)-Math.atan2(L2*Math.sin(rel),L1+L2*Math.cos(rel)))/R;e=s+rel/R;ok=s>=30&&s<=140&&e>=-60&&e<=40&&s-e>=35&&s-e<=150}
- $('ik').textContent=ok?'Reachable. Moving with a level claw.':'Out of reach with these joint limits.';
+ const b=Math.atan2(y,x)/R,r=Math.hypot(x,y)-G-off,h=z+drop-H,c=(r*r+h*h-L1*L1-L2*L2)/(2*L1*L2);let ok=false,s,e;
+ if(Math.abs(c)<=1)for(const sg of[-1,1]){const rel=sg*Math.acos(c),s1=(Math.atan2(h,r)-Math.atan2(L2*Math.sin(rel),L1+L2*Math.cos(rel)))/R,e1=s1+rel/R;if(legal({base:b,shoulder:s1,elbow:e1,wrist:0},true)){ok=true;s=s1;e=e1;break}}
+ $('ik').textContent=ok?'Reachable. Moving with a level claw.':'Not reachable: out of range or the arm would collide.';
  if(ok){$('level').checked=true;run({base:b,shoulder:s,elbow:e})}};
 $('ws').onchange=()=>pts.visible=$('ws').checked;
 $('level').onchange=()=>{pose();ui()};
