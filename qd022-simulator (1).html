@@ -15,6 +15,7 @@ button{cursor:pointer}button:hover{border-color:#69d2e7}input[type=range]{width:
 <div id="v"><div id="cam" class="r"></div></div>
 <aside>
 <h1>ACEBOTT QD022</h1><small>Approximate reconstruction. Each joint can use the servo's full 0–180° span, but it stops where the arm would hit the floor, the base, or fold into itself. Limits are estimates.</small>
+<h2>End tool</h2><div class="r"><select id="tool"><option value="claw">Claw (stock)</option><option value="suction">Suction cup + pump</option><option value="magnet">Electromagnet</option><option value="pen">Pen holder</option></select><button id="clr">Clear drawing</button></div><small id="tnote"></small>
 <h2>Practice: pick and place</h2><div class="r"><button id="game">Start / restart</button><label><input type="checkbox" id="eye" checked> Claw camera</label></div><pre id="score">Carry the orange block to the green pad.</pre>
 <h2>Joysticks</h2><div class="r" style="justify-content:space-around"><div class="stick" id="sl"><i></i></div><div class="stick" id="sr"><i></i></div></div>
 <small>Left (or WASD): base, shoulder. Right (or arrows): claw, elbow. Space saves, Enter plays. A USB gamepad also works.</small>
@@ -37,6 +38,7 @@ button{cursor:pointer}button:hover{border-color:#69d2e7}input[type=range]{width:
 const T=THREE,$=i=>document.getElementById(i),R=Math.PI/180;
 const D={H:70,L1:80,L2:80,G:45,drop:18,off:12};
 const J={base:['Base',-90,90,0],shoulder:['Shoulder',0,180,90],elbow:['Elbow (forearm pitch)',-90,90,0],wrist:['Wrist (virtual)',-90,90,0],grip:['Gripper opening %',0,100,50]};
+let tool='claw';const TL={claw:{extra:0,low:3,m:2,lab:'Gripper opening %',note:'Stock claw.'},suction:{extra:14,low:4,m:2,lab:'Vacuum pump (low = on)',note:'Simulation-only add-on: needs a pump, relay and a free GPIO that the stock kit does not include. Lowers the slider below 45% to switch on.'},magnet:{extra:13,low:3,m:2,lab:'Electromagnet (low = on)',note:'Simulation-only add-on: needs a MOSFET driver and a magnet. The orange block is treated as steel.'},pen:{extra:20,low:20,m:1,lab:'Claw servo (unused)',note:'Simulation-only holder. Lower the tip to the table to draw; lift to stop.'}};
 const q={};for(const k in J)q[k]=J[k][3];
 
 const view=$('v'),ren=new T.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.shadowMap.enabled=true;ren.shadowMap.type=T.PCFSoftShadowMap;view.appendChild(ren.domElement);
@@ -50,6 +52,7 @@ scene.add(floor,new T.GridHelper(600,30,0x466070,0x34454f),new T.AxesHelper(120)
 
 const mat=(color,roughness=.45,metalness=0,o={})=>new T.MeshStandardMaterial({color,roughness,metalness,...o});
 const M={acr:mat(0x1c2630,.25,.1),servo:mat(0x1769c4,.35,0,{transparent:true,opacity:.92}),white:mat(0xeeeeea),steel:mat(0xb9c0c6,.3,.8),brass:mat(0xc79b45,.35,.8),pcb:mat(0x15171c,.6),red:mat(0xc9362f),block:mat(0xf2a33a)};
+Object.assign(M,{dark:mat(0x222428,.9),mag:mat(0x3a3f45,.4,.7),cu:mat(0xb87333,.4,.8),pen:mat(0xeeeeee,.5)});
 function mesh(g,m,p,x=0,y=0,z=0){const o=new T.Mesh(g,m);o.position.set(x,y,z);o.castShadow=o.receiveShadow=true;p.add(o);return o}
 const box=(w,h,d,m,p,x,y,z)=>mesh(new T.BoxGeometry(w,h,d),m,p,x,y,z);
 const cyl=(r,h,m,p,x,y,z,flat)=>{const o=mesh(new T.CylinderGeometry(r,r,h,20),m,p,x,y,z);if(flat)o.rotation.x=Math.PI/2;return o};
@@ -89,12 +92,20 @@ function build(){
   const m=mesh(new T.ExtrudeGeometry(s,{depth:5,bevelEnabled:false}),M.acr,f,0,2.5,0);m.rotation.x=Math.PI/2;
   box(13,6,1.5,M.red,f,30,0,-side*7.5);cyl(6,2,M.white,f,0,4,0);cyl(2,10,M.steel,f,0,2,0);return f});
  P.tip=group(P.wrist,G,-drop,0);
+ P.br=group(P.wrist);box(34,3,14,M.acr,P.br,41,-11,0);
+ P.tools={suction:group(P.wrist,G,0,0),magnet:group(P.wrist,G,0,0),pen:group(P.wrist,G,0,0)};
+ cyl(3,4,M.steel,P.tools.suction,0,-14.5,0);mesh(new T.CylinderGeometry(3,8,5.5,20),M.dark,P.tools.suction,0,-19.25,0);
+ cyl(9,8,M.mag,P.tools.magnet,0,-17,0);cyl(10,2.5,M.cu,P.tools.magnet,0,-14,0);
+ cyl(3.2,22,M.pen,P.tools.pen,0,-21,0);mesh(new T.ConeGeometry(2.4,6,16),M.red,P.tools.pen,0,-35,0).rotation.x=Math.PI;
  // parallel linkages (crank drive and claw levelling)
  const rod=(len,z)=>{const g=group(P.base);plate(group(g,-len/2,0,0),len,4,0,false);g.position.z=z;return g};
  P.crank=rod(30,-24);P.push=rod(L1,-24);P.lv1=rod(L1,21);P.lv2=rod(L2,15);
  P.tri=group(P.base);P.tri.position.z=18;plate(group(P.tri),19.7,5,0,false);P.tri.children[0].rotation.z=Math.atan2(18,-8);
- pose();cloud();
+ setTool(tool);
 }
+function setTool(n){tool=n;if(held){scene.attach(block);held=false}
+ P.fingers.forEach(f=>f.visible=n==='claw');P.br.visible=n!=='claw';for(const k in P.tools)P.tools[k].visible=k===n;
+ P.tip.position.y=-(D.drop+TL[n].extra);J.grip.lab.textContent=TL[n].lab;$('tnote').textContent=TL[n].note;if(!legal(q))Object.assign(q,home);pose();ui();cloud()}
 function link(g,x1,y1,a,len){g.position.x=x1+Math.cos(a)*len/2;g.position.y=y1+Math.sin(a)*len/2;g.rotation.z=a}
 function pose(){
  const{H,L1,L2,off}=D,s=q.shoulder*R,e=q.elbow*R,level=$('level').checked;if(level)q.wrist=0;
@@ -111,11 +122,12 @@ function legal(p,lvl=$('level').checked){
  for(const k of['base','shoulder','elbow'])if(p[k]<J[k][1]-1e-6||p[k]>J[k][2]+1e-6)return false;
  if(!lvl&&(p.wrist<J.wrist[1]||p.wrist>J.wrist[2]))return false;
  const d=p.shoulder-p.elbow;if(d<30||d>160)return false;
- const{H,L1,L2,drop,off}=D,s=p.shoulder*R,e=p.elbow*R,w=(lvl?0:p.wrist)*R,c=Math.cos(p.base*R),n=Math.sin(p.base*R);
+ const{H,L1,L2,G,drop,off}=D,s=p.shoulder*R,e=p.elbow*R,w=(lvl?0:p.wrist)*R,c=Math.cos(p.base*R),n=Math.sin(p.base*R);
  const hit=(r,z,m)=>{if(z<m)return true;const x=r*c,y=r*n;return x>-105&&x<45&&Math.abs(y)<60&&z<45};
  const ex=off+L1*Math.cos(s),ez=H+L1*Math.sin(s),wx=ex+L2*Math.cos(e),wz=ez+L2*Math.sin(e);
  for(let i=1;i<=8;i++){const t=i/8;if(hit(off+(ex-off)*t,H+(ez-H)*t,8)||hit(ex+(wx-ex)*t,ez+(wz-ez)*t,8))return false}
  for(const x of[15,30,45,53])if(hit(wx+x*Math.cos(w)+(drop+3)*Math.sin(w),wz+x*Math.sin(w)-(drop+3)*Math.cos(w),2))return false;
+ if(tool!=='claw'){const T_=TL[tool],L=drop+T_.low;if(hit(wx+G*Math.cos(w)+L*Math.sin(w),wz+G*Math.sin(w)-L*Math.cos(w),T_.m))return false}
  return true}
 function set(k,v){v=Math.min(J[k][2],Math.max(J[k][1],v));const t={...q};t[k]=v;
  if(!legal(t)){let a=q[k];const dir=Math.sign(v-a);while(Math.abs(v-a)>.05){const m=a+dir*Math.min(.5,Math.abs(v-a));t[k]=m;if(!legal(t))break;a=m}v=a;blk('Joint stopped: floor, base or link contact')}
@@ -126,7 +138,7 @@ for(const k in J){const[n,a,b,h]=J[k],el=document.createElement('div');
  const[m,p,z]=el.querySelectorAll('button'),[num,rng]=el.querySelectorAll('input');
  const user=v=>{stop();if(k==='wrist')$('level').checked=false;set(k,v)};
  rng.oninput=()=>user(+rng.value);num.onchange=()=>user(+num.value||0);m.onclick=()=>user(q[k]-1);p.onclick=()=>user(q[k]+1);z.onclick=()=>user(h);
- J[k].ui=[num,rng];$('joints').appendChild(el)}
+ J[k].ui=[num,rng];J[k].lab=el.querySelector('b');$('joints').appendChild(el)}
 function ui(){for(const k in J)for(const i of J[k].ui)if(i!==document.activeElement||i.type==='range')i.value=+q[k].toFixed(1)}
 
 // motion queue
@@ -138,8 +150,8 @@ const moves={
  Home:()=>run(home),
  Wave:()=>run({base:0,shoulder:100,elbow:30,grip:80},...[1,-1,1,-1].map(d=>({base:30*d,grip:d>0?20:90})),home),
  Reach:()=>run({base:0,shoulder:45,elbow:0,grip:60}),
- Grab:()=>{resetBlock();run({...up,grip:90},{...G0},{grip:41},up,{base:0,shoulder:90,elbow:0})},
- Release:()=>run(up,G0,{grip:90},up),
+ Grab:()=>{resetBlock();const g=solve(home0.x,-home0.z,home0.y);if(!g)return blk('Block not reachable with this tool');const u={...g,shoulder:g.shoulder+35,elbow:g.elbow+25};run({...u,grip:90},{...g},{grip:tool==='claw'?41:20},u,{base:0,shoulder:90,elbow:0})},
+ Release:()=>{const g=solve(home0.x,-home0.z,home0.y);if(!g)return blk('Block not reachable with this tool');run({...g,shoulder:g.shoulder+35,elbow:g.elbow+25},g,{grip:90},{shoulder:g.shoulder+35,elbow:g.elbow+25})},
  'Random pose':()=>{const ks=Object.keys(J).filter(k=>k!=='wrist'||!$('level').checked);let p,n=0,good;
   do{p=Object.fromEntries(ks.map(k=>[k,rnd(k)]));good=[...Array(11)].every((_,i)=>legal(Object.fromEntries(Object.keys(q).map(k=>[k,k in p?q[k]+(p[k]-q[k])*i/10:q[k]]))))}while(!good&&++n<300);
   if(good)run(p)},
@@ -162,8 +174,9 @@ try{best=+localStorage.qd022best||0}catch(e){}
 const near=(p,d)=>Math.hypot(block.position.x-p.position.x,block.position.z-p.position.z)<d;
 function physics(){
  P.tip.getWorldPosition(tip);block.getWorldPosition(bp);
- if(!held&&q.grip<=43&&q.grip>25&&tip.distanceTo(bp)<14){P.tip.attach(block);held=true}
- else if(held&&q.grip>50){scene.attach(block);held=false;vy=0}
+ const cl=tool==='claw',on=cl?q.grip<=43&&q.grip>25:q.grip<=45,rel=cl?q.grip>50:q.grip>45;
+ if(tool!=='pen'){if(!held&&on&&tip.distanceTo(bp)<(cl?14:12)){P.tip.attach(block);held=true}else if(held&&rel){scene.attach(block);held=false;vy=0}}
+ else if(tip.y<4){if(lastP&&pc<5998){ink.attributes.position.array.set([lastP.x,.6,lastP.z,tip.x,.6,tip.z],pc*3);pc+=2;ink.setDrawRange(0,pc);ink.attributes.position.needsUpdate=true}lastP=lastP||new T.Vector3();lastP.set(tip.x,0,tip.z)}else lastP=null;
  if(!held){const onPad=near(pad,22)||(goalPad.visible&&near(goalPad,22)),rest=onPad?home0.y:10;
   if(block.position.y>rest){vy+=.3;block.position.y=Math.max(rest,block.position.y-vy);block.rotation.x=block.rotation.z=0}else vy=0}}
 
@@ -171,19 +184,23 @@ function physics(){
 let pts;
 function cloud(){const{H,L1,L2,G,drop,off}=D,a=[];
  for(let b=-90;b<=90;b+=9)for(let s=0;s<=180;s+=6)for(let e=-90;e<=90;e+=6){if(!legal({base:b,shoulder:s,elbow:e,wrist:0},true))continue;
-  const r=off+L1*Math.cos(s*R)+L2*Math.cos(e*R)+G;a.push(r*Math.cos(b*R),H+L1*Math.sin(s*R)+L2*Math.sin(e*R)-drop,-r*Math.sin(b*R))}
+  const r=off+L1*Math.cos(s*R)+L2*Math.cos(e*R)+G;a.push(r*Math.cos(b*R),H+L1*Math.sin(s*R)+L2*Math.sin(e*R)-drop-TL[tool].extra,-r*Math.sin(b*R))}
  if(pts){scene.remove(pts);pts.geometry.dispose();pts.material.dispose()}
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(a,3));pts=new T.Points(g,new T.PointsMaterial({color:0x69d2e7,size:2,transparent:true,opacity:.35}));pts.visible=$('ws').checked;scene.add(pts)}
 const mark=mesh(new T.SphereGeometry(4),new T.MeshBasicMaterial({color:0x69ffb0}),scene);mark.visible=false;
 $('game').onclick=()=>{run(home);placeBlock();let a;do a=Math.random()*160-80;while(Math.abs(a-45)<30);
  const d=Math.hypot(home0.x,home0.z);goalPad.scale.y=pad.scale.y;goalPad.position.set(d*Math.cos(a*R),pad.position.y,-d*Math.sin(a*R));goalPad.visible=true;started=performance.now()};
+function solve(x,y,z){const{H,L1,L2,G,drop,off}=D,b=Math.atan2(y,x)/R,r=Math.hypot(x,y)-G-off,h=z+drop+TL[tool].extra-H,c=(r*r+h*h-L1*L1-L2*L2)/(2*L1*L2);
+ if(Math.abs(c)<=1)for(const sg of[-1,1]){const rel=sg*Math.acos(c),s1=(Math.atan2(h,r)-Math.atan2(L2*Math.sin(rel),L1+L2*Math.cos(rel)))/R,e1=s1+rel/R;if(legal({base:b,shoulder:s1,elbow:e1,wrist:0},true))return{base:b,shoulder:s1,elbow:e1}}return null}
+const ink=new T.BufferGeometry(),lines=new T.LineSegments(ink,new T.LineBasicMaterial({color:0xff4d6d}));ink.setAttribute('position',new T.BufferAttribute(new Float32Array(18000),3));ink.setDrawRange(0,0);lines.frustumCulled=false;scene.add(lines);let pc=0,lastP=null;
+$('clr').onclick=()=>{pc=0;ink.setDrawRange(0,0)};$('tool').onchange=e=>{stop();setTool(e.target.value)};
 function score(){if(!started)return;const t=(performance.now()-started)/1000;let m=`Time ${t.toFixed(1)} s`;
  if(!held&&near(goalPad,14)&&Math.abs(block.position.y-home0.y)<.5){started=0;if(!best||t<best){best=t;try{localStorage.qd022best=t}catch(e){}}
   m=`Delivered in ${t.toFixed(1)} s, ${Math.hypot(block.position.x-goalPad.position.x,block.position.z-goalPad.position.z).toFixed(1)} mm off centre`}
  $('score').textContent=m+(best?`\nBest ${best.toFixed(1)} s`:'')}
 const eye=new T.PerspectiveCamera(60,4/3,2,1500),at=new T.Vector3();
 $('go').onclick=()=>{const{H,L1,L2,G,drop,off}=D,x=+$('tx').value,y=+$('ty').value,z=+$('tz').value;mark.position.set(x,z,-y);mark.visible=true;
- const b=Math.atan2(y,x)/R,r=Math.hypot(x,y)-G-off,h=z+drop-H,c=(r*r+h*h-L1*L1-L2*L2)/(2*L1*L2);let ok=false,s,e;
+ const b=Math.atan2(y,x)/R,r=Math.hypot(x,y)-G-off,h=z+drop+TL[tool].extra-H,c=(r*r+h*h-L1*L1-L2*L2)/(2*L1*L2);let ok=false,s,e;
  if(Math.abs(c)<=1)for(const sg of[-1,1]){const rel=sg*Math.acos(c),s1=(Math.atan2(h,r)-Math.atan2(L2*Math.sin(rel),L1+L2*Math.cos(rel)))/R,e1=s1+rel/R;if(legal({base:b,shoulder:s1,elbow:e1,wrist:0},true)){ok=true;s=s1;e=e1;break}}
  $('ik').textContent=ok?'Reachable. Moving with a level claw.':'Not reachable: out of range or the arm would collide.';
  if(ok){$('level').checked=true;run({base:b,shoulder:s,elbow:e})}};
@@ -236,10 +253,10 @@ void loop(){if(Serial.available()){String l=Serial.readStringUntil('\\n');int v[
  if(sscanf(l.c_str(),"S %d %d %d %d",v,v+1,v+2,v+3)==4)for(int i=0;i<4;i++)goal[i]=constrain(v[i],LO[i],HI[i]);}
  stepServos();}
 `);
-let writer=null,sent='';
+let writer=null,sent='',clawCmd=90;
 $('usb').onclick=async()=>{if(!navigator.serial)return say('USB control needs desktop Chrome or Edge.');
  try{const port=await navigator.serial.requestPort();await port.open({baudRate:115200});writer=port.writable.getWriter();sent='';say('Connected. The arm now follows the simulator.')}catch(e){say('Not connected: '+e.message+'. Close the Arduino serial monitor and retry.')}};
-setInterval(()=>{const a=Object.keys(S).map(k=>cmd(k,q[k]));$('servo').textContent=Object.keys(S).map((k,i)=>`GPIO ${S[k][0]}  ${k==='grip'?'claw':k}: ${a[i]}°`).join('\n');
+setInterval(()=>{const a=Object.keys(S).map(k=>cmd(k,q[k]));if(tool==='claw')clawCmd=a[3];else a[3]=clawCmd;$('servo').textContent=Object.keys(S).map((k,i)=>`GPIO ${S[k][0]}  ${k==='grip'?'claw':k}: ${a[i]}°`).join('\n');
  const line='S '+a.join(' ')+'\n';if(writer&&line!==sent){sent=line;writer.write(new TextEncoder().encode(line)).catch(()=>{writer=null;say('USB connection lost.')})}},100);
 // joysticks: deflection sets joint speed
 const axis=[0,0,0,0],keys={};
