@@ -1,3 +1,5 @@
+Note: konektori su u kurcu malo
+
 # **Robotics — Experimental Roadmap**
 
 ## **1. Servo Testing**
